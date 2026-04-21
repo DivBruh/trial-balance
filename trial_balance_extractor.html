@@ -1,0 +1,555 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Trial Balance Extractor — UPPCB</title>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@400;600;700&family=Outfit:wght@300;400;500;600&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
+<style>
+:root {
+  --ink: #0E1A12; --forest: #1B3A2D; --moss: #2A5940; --sage: #4A8C6A;
+  --gold: #C4913A; --gold-pale: #E8C07A; --cream: #F5EFE6;
+  --text: #F0EAE0; --muted: #8AA396; --border: rgba(196,145,58,0.25);
+  --success: #5DBF8A; --error: #E87D7A; --warn: #E8C07A;
+}
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+body { background: var(--ink); color: var(--text); font-family: 'Outfit', sans-serif; font-weight: 300; min-height: 100vh; overflow-x: hidden; }
+body::before {
+  content: ''; position: fixed; inset: 0;
+  background: radial-gradient(ellipse 80% 60% at 20% 10%, rgba(27,58,45,0.6) 0%, transparent 60%),
+              radial-gradient(ellipse 60% 80% at 85% 90%, rgba(42,89,64,0.4) 0%, transparent 55%);
+  pointer-events: none; z-index: 0;
+}
+.wrap { position: relative; z-index: 1; max-width: 960px; margin: 0 auto; padding: 3rem 1.5rem 5rem; }
+
+/* HEADER */
+.header { text-align: center; margin-bottom: 2.5rem; }
+.header h1 { font-family: 'Cormorant Garamond', serif; font-size: clamp(2rem,5vw,2.9rem); font-weight: 700; line-height: 1.15; color: var(--cream); margin-bottom: .75rem; }
+.header h1 span { color: var(--gold); }
+.header p { font-size: .9rem; color: var(--muted); max-width: 480px; margin: 0 auto; line-height: 1.6; }
+.divider { height: 1px; background: linear-gradient(90deg, transparent, var(--border), transparent); margin: 0 auto 2.5rem; max-width: 500px; }
+
+/* API KEY PROMPT */
+.api-key-bar { display: flex; align-items: center; gap: .75rem; max-width: 540px; margin: 0 auto 2rem; background: linear-gradient(135deg, var(--forest), var(--ink) 160%); border: 1px solid var(--border); border-radius: 10px; padding: .75rem 1rem; }
+.api-key-bar label { font-size: .72rem; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; color: var(--gold); white-space: nowrap; flex-shrink: 0; }
+.api-key-bar input { flex: 1; background: transparent; border: none; outline: none; font-family: 'Outfit', monospace; font-size: .82rem; color: var(--cream); caret-color: var(--gold); min-width: 0; }
+.api-key-bar input::placeholder { color: var(--muted); }
+.api-key-bar .key-ok { font-size: .8rem; color: var(--success); flex-shrink: 0; display: none; }
+.api-key-bar.set .key-ok { display: block; }
+.api-key-bar.set { border-color: rgba(93,191,138,.4); }
+/* TOOLBAR */
+.toolbar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 1.5rem; flex-wrap: wrap; gap: .75rem; }
+.btn-sm { background: transparent; border: 1px solid var(--border); border-radius: 7px; padding: .45rem .9rem; font-family: 'Outfit', sans-serif; font-size: .78rem; color: var(--muted); cursor: pointer; transition: border-color .2s, color .2s; }
+.btn-sm:hover { border-color: var(--gold); color: var(--cream); }
+.status-counts { font-size: .78rem; color: var(--muted); }
+.status-counts b { color: var(--success); font-weight: 500; }
+
+/* BRANCH GRID */
+.branch-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1rem; margin-bottom: 2rem; }
+@media (max-width: 700px) { .branch-grid { grid-template-columns: 1fr 1fr; } }
+@media (max-width: 460px) { .branch-grid { grid-template-columns: 1fr; } }
+
+.branch-card { background: linear-gradient(135deg, var(--forest), var(--ink) 160%); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; transition: border-color .2s; position: relative; }
+.branch-card::before { content: ''; position: absolute; top: 0; left: 0; right: 0; height: 2px; opacity: 0; transition: opacity .2s; }
+.branch-card.partial { border-color: rgba(232,192,122,.5); }
+.branch-card.partial::before { background: linear-gradient(90deg, var(--warn), transparent); opacity: 1; }
+.branch-card.complete { border-color: rgba(93,191,138,.6); }
+.branch-card.complete::before { background: linear-gradient(90deg, var(--success), transparent); opacity: 1; }
+
+.branch-header { padding: .85rem 1rem .6rem; display: flex; align-items: center; justify-content: space-between; }
+.branch-name { font-size: .85rem; font-weight: 600; color: var(--cream); }
+.branch-dot { width: 8px; height: 8px; border-radius: 50%; background: rgba(196,145,58,.3); flex-shrink: 0; transition: background .2s; }
+.branch-card.partial  .branch-dot { background: var(--warn); }
+.branch-card.complete .branch-dot { background: var(--success); }
+
+.branch-slots { display: grid; grid-template-columns: 1fr 1fr; border-top: 1px solid var(--border); }
+.slot { position: relative; padding: .65rem .75rem; cursor: pointer; transition: background .15s; border-right: 1px solid var(--border); }
+.slot:last-child { border-right: none; }
+.slot:hover { background: rgba(196,145,58,.06); }
+.slot input[type="file"] { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; height: 100%; }
+.slot-label { font-size: .62rem; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; color: var(--gold); margin-bottom: .28rem; }
+.slot-status { font-size: .71rem; color: var(--muted); line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.slot.filled .slot-status { color: var(--success); }
+
+/* GENERATE BUTTON */
+.gen-wrap { text-align: center; margin-bottom: 1.75rem; }
+.btn-generate { background: var(--gold); color: var(--ink); border: none; padding: .9rem 2.8rem; border-radius: 10px; font-family: 'Outfit', sans-serif; font-size: .95rem; font-weight: 600; cursor: pointer; letter-spacing: .03em; transition: background .2s, transform .15s, box-shadow .2s; box-shadow: 0 4px 20px rgba(196,145,58,.25); }
+.btn-generate:hover:not(:disabled) { background: var(--gold-pale); transform: translateY(-2px); box-shadow: 0 8px 28px rgba(196,145,58,.35); }
+.btn-generate:disabled { opacity: .4; cursor: not-allowed; transform: none; }
+
+/* PROGRESS PANEL */
+.progress-panel { display: none; max-width: 600px; margin: 0 auto 2rem; background: linear-gradient(135deg, var(--forest), var(--ink) 160%); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+.progress-panel.show { display: block; }
+.progress-head { padding: .85rem 1.2rem; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; }
+.progress-head strong { font-size: .85rem; color: var(--cream); font-weight: 500; }
+.progress-frac { font-size: .78rem; color: var(--muted); }
+.progress-list { padding: .4rem 0; }
+.pi { display: flex; align-items: center; gap: .7rem; padding: .4rem 1.2rem; font-size: .8rem; color: var(--muted); }
+.pi-icon { width: 16px; text-align: center; flex-shrink: 0; }
+.pi.running { color: var(--sage); }
+.pi.done    { color: var(--success); }
+.pi.skipped { color: rgba(138,163,150,.4); font-style: italic; }
+.pi.err     { color: var(--error); }
+.prog-bar-wrap { height: 3px; background: rgba(196,145,58,.1); }
+.prog-bar { height: 100%; background: var(--gold); width: 0%; transition: width .4s; }
+
+/* STATUS BOX */
+.status-box { max-width: 600px; margin: 0 auto; padding: .9rem 1.2rem; border-radius: 10px; font-size: .85rem; line-height: 1.5; display: none; gap: .6rem; align-items: flex-start; }
+.status-box.show { display: flex; }
+.status-box.ok  { background: rgba(93,191,138,.1);  border: 1px solid rgba(93,191,138,.3);  color: var(--success); }
+.status-box.err { background: rgba(232,125,122,.1); border: 1px solid rgba(232,125,122,.3); color: var(--error); }
+
+@keyframes spin { to { transform: rotate(360deg); } }
+.spin { display: inline-block; width: 11px; height: 11px; border: 2px solid rgba(74,140,106,.35); border-top-color: var(--sage); border-radius: 50%; animation: spin .7s linear infinite; vertical-align: middle; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header class="header">
+    <h1>Trial Balance<br><span>Extractor</span></h1>
+    <p>Upload current &amp; previous month PDFs for each branch. Generate a single Excel workbook with one sheet per branch.</p>
+  </header>
+  <div class="divider"></div>
+
+  <div class="api-key-bar" id="api-key-bar">
+    <label>API Key</label>
+    <input type="password" id="api-key-input" placeholder="sk-ant-api03-…" oninput="onApiKey(this.value)" autocomplete="off" spellcheck="false">
+    <span class="key-ok" id="key-ok">✓ set</span>
+  </div>
+
+  <div class="toolbar">
+    <button class="btn-sm" onclick="clearAll()">✕ Clear all uploads</button>
+    <div class="status-counts" id="counts"><b>0</b> / 24 files &nbsp;·&nbsp; <b>0</b> / 12 branches ready</div>
+  </div>
+
+  <div class="branch-grid" id="branch-grid"></div>
+
+  <div class="gen-wrap">
+    <button class="btn-generate" id="gen-btn" onclick="run()" disabled>Generate Excel Workbook</button>
+  </div>
+
+  <div class="progress-panel" id="prog-panel">
+    <div class="progress-head">
+      <strong id="prog-title">Processing branches…</strong>
+      <span class="progress-frac" id="prog-frac">0 / 0</span>
+    </div>
+    <div class="progress-list" id="prog-list"></div>
+    <div class="prog-bar-wrap"><div class="prog-bar" id="prog-bar"></div></div>
+  </div>
+
+  <div class="status-box" id="status-box">
+    <span id="status-icon"></span>
+    <span id="status-msg"></span>
+  </div>
+
+</div>
+<script>
+
+// ── API KEY ──────────────────────────────────────────────────────────
+let apiKey = sessionStorage.getItem('tb_api_key') || '';
+if (apiKey) {
+  document.addEventListener('DOMContentLoaded', () => {
+    const inp = document.getElementById('api-key-input');
+    if (inp) { inp.value = apiKey; onApiKey(apiKey); }
+  });
+}
+
+function onApiKey(val) {
+  apiKey = val.trim();
+  sessionStorage.setItem('tb_api_key', apiKey);
+  const bar = document.getElementById('api-key-bar');
+  bar.className = apiKey.startsWith('sk-') ? 'api-key-bar set' : 'api-key-bar';
+  document.getElementById('key-ok').style.display = apiKey.startsWith('sk-') ? 'block' : 'none';
+  updateCounts();
+}
+
+const BRANCHES = ['Agra','Allahabad','Bareilly','Ghaziabad','Gorakhpur',
+                  'Jhansi','Kanpur','Main Branch','Meerut','Puraniya',
+                  'Saharanpur','Varanasi'];
+
+const files = {};
+BRANCHES.forEach(b => { files[b] = { curr: null, prev: null }; });
+
+// ── UI BUILD ─────────────────────────────────────────────────────────
+const slug = b => b.replace(/\s+/g, '-');
+
+function renderGrid() {
+  const grid = document.getElementById('branch-grid');
+  grid.innerHTML = '';
+  BRANCHES.forEach(b => {
+    const d = document.createElement('div');
+    d.className = 'branch-card';
+    d.id = `card-${slug(b)}`;
+    d.innerHTML = `
+      <div class="branch-header">
+        <span class="branch-name">${b}</span>
+        <span class="branch-dot" id="dot-${slug(b)}"></span>
+      </div>
+      <div class="branch-slots">
+        <div class="slot" id="slot-${slug(b)}-curr">
+          <input type="file" accept=".pdf" onchange="onFile(this,'${b}','curr')">
+          <div class="slot-label">Current</div>
+          <div class="slot-status" id="st-${slug(b)}-curr">📎 Upload PDF</div>
+        </div>
+        <div class="slot" id="slot-${slug(b)}-prev">
+          <input type="file" accept=".pdf" onchange="onFile(this,'${b}','prev')">
+          <div class="slot-label">Previous</div>
+          <div class="slot-status" id="st-${slug(b)}-prev">📎 Upload PDF</div>
+        </div>
+      </div>`;
+    grid.appendChild(d);
+  });
+}
+
+function onFile(input, branch, period) {
+  const f = input.files[0]; if (!f) return;
+  files[branch][period] = f;
+  const name = f.name.length > 17 ? f.name.slice(0,15) + '…' : f.name;
+  document.getElementById(`st-${slug(branch)}-${period}`).textContent = '✓ ' + name;
+  document.getElementById(`slot-${slug(branch)}-${period}`).classList.add('filled');
+  const c = document.getElementById(`card-${slug(branch)}`);
+  const hc = !!files[branch].curr, hp = !!files[branch].prev;
+  c.className = 'branch-card' + (hc && hp ? ' complete' : ' partial');
+  updateCounts();
+}
+
+function updateCounts() {
+  let filled = 0, ready = 0;
+  BRANCHES.forEach(b => {
+    if (files[b].curr) filled++;
+    if (files[b].prev) filled++;
+    if (files[b].curr && files[b].prev) ready++;
+  });
+  document.getElementById('counts').innerHTML =
+    `<b>${filled}</b> / 24 files &nbsp;·&nbsp; <b>${ready}</b> / 12 branches ready`;
+  document.getElementById('gen-btn').disabled = (ready === 0 || !apiKey.startsWith('sk-'));
+}
+
+function clearAll() {
+  BRANCHES.forEach(b => { files[b] = { curr: null, prev: null }; });
+  renderGrid(); updateCounts();
+  document.getElementById('status-box').className = 'status-box';
+  document.getElementById('prog-panel').className = 'progress-panel';
+}
+
+// ── UTILITIES ────────────────────────────────────────────────────────
+const toB64 = f => new Promise((res, rej) => {
+  const r = new FileReader();
+  r.onload = () => res(r.result.split(',')[1]);
+  r.onerror = rej;
+  r.readAsDataURL(f);
+});
+
+const dotDate   = d => d.replace(/\//g, '.');
+const monthName = d => ['January','February','March','April','May','June',
+  'July','August','September','October','November','December'][+d.split('/')[1]-1];
+
+// ── AI EXTRACTION ────────────────────────────────────────────────────
+async function extractFromPDF(file) {
+  const b64 = await toB64(file);
+  const prompt = `Extract specific financial figures from this bank trial balance PDF.
+
+For each item, find it in the Particulars column and take Credit values for deposits/liabilities, Debit values for loans/advances.
+
+Return ONLY valid JSON — no markdown, no backticks:
+{
+  "report_date": "<DD/MM/YYYY from Report Date field>",
+  "saving_bank": <Credit: SAVING BANK>,
+  "current_accounts": <Credit: CURRENT ACCOUNT; 0 if absent>,
+  "recurring_deposit": <Credit: RECURRING DEPOSIT>,
+  "fixed_deposit": <Credit: FIXED DEPOSIT>,
+  "gold_special_fdr": <Credit: GOLD SPECIAL FDR>,
+  "mis": <Credit: MONTHLY INCOME SCHEME or MIS>,
+  "special_fdr": <Credit: SPECIAL F D R or SPECIAL FDR>,
+  "loan_against_fd": <Debit: LOAN AGAINST FIXED DEPOSIT>,
+  "regular_loan": <Debit: REGULER LOAN or REGULAR LOAN>,
+  "medium_term_loan": <Debit: MEDIUM TERM LOAN>,
+  "short_term_loan": <Debit: SHORT TERM LOAN or SHORT TERM LOAN FOR DOMESTIC WORK>,
+  "car_loan": <Debit: CAR LOAN; 0 if absent>,
+  "computer_loan": <Debit: COMPUTER LOAN; 0 if absent>,
+  "education_loan": <Debit: EDUCATION LOAN; 0 if absent>,
+  "festival_loan": <Debit: FESTIVAL LOAN>,
+  "emergent_loan": <Debit: EMERGENT LOAN>,
+  "scooter_loan": <Debit: SCOOTER LOAN; 0 if absent>,
+  "loan_against_rd": <Debit: LOAN AGAINST RECCURING DEPOSIT or LOAN AGAINST RECURRING DEPOSIT>
+}
+Plain numbers only. Use 0 for any item not found. Return ONLY the JSON.`;
+
+  const res = await fetch("https://api.anthropic.com/v1/messages", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "x-api-key": apiKey,
+      "anthropic-version": "2023-06-01",
+      "anthropic-dangerous-direct-browser-access": "true"
+    },
+    body: JSON.stringify({
+      model: "claude-sonnet-4-20250514", max_tokens: 1000,
+      messages: [{ role: "user", content: [
+        { type: "document", source: { type: "base64", media_type: "application/pdf", data: b64 } },
+        { type: "text", text: prompt }
+      ]}]
+    })
+  });
+  const data = await res.json();
+  if (data.error) throw new Error(data.error.message || 'API error');
+  const raw = data.content.map(b => b.text || '').join('');
+  return JSON.parse(raw.replace(/```json|```/g, '').trim());
+}
+
+// ── PROGRESS UI ──────────────────────────────────────────────────────
+let piEls = {};
+
+function initProgress() {
+  const panel = document.getElementById('prog-panel');
+  const list  = document.getElementById('prog-list');
+  panel.className = 'progress-panel show';
+  list.innerHTML = ''; piEls = {};
+  BRANCHES.forEach(b => {
+    const el = document.createElement('div');
+    el.className = 'pi pending';
+    el.id = `pi-${slug(b)}`;
+    el.innerHTML = `<span class="pi-icon">○</span><span class="pi-text">${b}</span>`;
+    list.appendChild(el);
+    piEls[b] = el;
+  });
+  setBar(0, 1);
+}
+
+function setBar(done, total) {
+  document.getElementById('prog-frac').textContent = `${done} / ${total}`;
+  document.getElementById('prog-bar').style.width  = `${(done/total)*100}%`;
+}
+
+function piRunning(b, msg) {
+  const el = piEls[b]; if (!el) return;
+  el.className = 'pi running';
+  el.innerHTML = `<span class="pi-icon"><span class="spin"></span></span><span class="pi-text">${b} — ${msg}</span>`;
+  el.scrollIntoView({ block: 'nearest' });
+}
+function piDone(b)    { const el = piEls[b]; if (!el) return; el.className = 'pi done';    el.innerHTML = `<span class="pi-icon">✓</span><span>${b}</span>`; }
+function piSkip(b)    { const el = piEls[b]; if (!el) return; el.className = 'pi skipped'; el.innerHTML = `<span class="pi-icon">–</span><span>${b} — no files uploaded</span>`; }
+function piErr(b, m)  { const el = piEls[b]; if (!el) return; el.className = 'pi err';     el.innerHTML = `<span class="pi-icon">✗</span><span>${b} — ${m}</span>`; }
+
+function showStatus(msg, type) {
+  document.getElementById('status-icon').textContent = type === 'ok' ? '✓' : '✗';
+  document.getElementById('status-msg').textContent  = msg;
+  document.getElementById('status-box').className    = `status-box show ${type}`;
+}
+
+// ── EXCEL SHEET BUILDER ──────────────────────────────────────────────
+function buildSheet(wb, branch, curr, prev) {
+  const L = 100000, n = v => Number(v) || 0;
+  const cD = dotDate(curr.report_date), pD = dotDate(prev.report_date);
+  const mon = monthName(curr.report_date), yr = curr.report_date.split('/')[2];
+
+  const ws = wb.addWorksheet(branch.slice(0, 31));
+  ws.columns = [
+    {width:25.71},{width:23.86},{width:27.14},{width:18.57},{width:13.14},
+    {width:10.43},{width:13.43},{width:8.71 },{width:18.29},{width:17.14},{width:17.86}
+  ];
+
+  const FILL = { type:'pattern', pattern:'solid', fgColor:{ argb:'FF0F9ED5' } };
+  const TH   = { style:'thin', color:{ argb:'FF000000' } };
+  const BORD = { top:TH, bottom:TH, left:TH, right:TH };
+  const FH   = { name:'Aptos Narrow', size:11, bold:true, color:{ argb:'FFE8E8E8' } };
+  const FD   = { name:'Calibri', size:11 };
+  const ACCT = '_ * #,##0.00_ ;_ * \\-#,##0.00_ ;_ * "-"??_ ;_ @_ ';
+  const PCT  = '0.00%';
+
+  const sh = c => { c.font=FH; c.border=BORD; c.fill=FILL; };
+  const sd = (c,f) => { c.font=FD; c.border=BORD; if(f) c.numFmt=f; };
+  const fv = (f,r) => ({ formula:f, result:r });
+  const pct = (c,p) => p!==0 ? (c-p)/p : 0;
+  const rd2 = v => Math.round(v*100)/100;
+
+  const cCA=n(curr.current_accounts), pCA=n(prev.current_accounts);
+  const cCASA=n(curr.saving_bank)+cCA, pCASA=n(prev.saving_bank)+pCA;
+  const cTD=n(curr.fixed_deposit)+n(curr.gold_special_fdr)+n(curr.mis)+n(curr.special_fdr);
+  const pTD=n(prev.fixed_deposit)+n(prev.gold_special_fdr)+n(prev.mis)+n(prev.special_fdr);
+  const cTotD=cCASA+n(curr.recurring_deposit)+cTD;
+  const pTotD=pCASA+n(prev.recurring_deposit)+pTD;
+  const cTotA=n(curr.loan_against_fd)+n(curr.regular_loan)+n(curr.medium_term_loan)
+             +n(curr.short_term_loan)+n(curr.car_loan)+n(curr.computer_loan)
+             +n(curr.education_loan)+n(curr.festival_loan)+n(curr.emergent_loan)
+             +n(curr.scooter_loan)+n(curr.loan_against_rd);
+  const pTotA=n(prev.loan_against_fd)+n(prev.regular_loan)+n(prev.medium_term_loan)
+             +n(prev.short_term_loan)+n(prev.car_loan)+n(prev.computer_loan)
+             +n(prev.education_loan)+n(prev.festival_loan)+n(prev.emergent_loan)
+             +n(prev.scooter_loan)+n(prev.loan_against_rd);
+
+  // Row 1
+  ws.addRow([`${branch} ${mon} Audit ${yr}`,'','','','','','','','TERM DEPOSITS','TERM DEPOSITS','']);
+  ws.mergeCells('A1:G1');
+  const r1=ws.getRow(1); r1.height=14.25;
+  [1,2,3,4,5,6,7,9,10,11].forEach(c=>sh(r1.getCell(c)));
+  r1.getCell(1).alignment={horizontal:'center'};
+
+  // Row 2
+  ws.addRow(['Particular',cD,pD,cD,pD,'DIFF','percentage','','Particular',cD,pD]);
+  const r2=ws.getRow(2); r2.height=14.25;
+  [1,2,3,4,5,6,7,9,10,11].forEach(c=>sh(r2.getCell(c)));
+
+  // Rows 3-8: Deposits
+  const deps=[
+    ['Saving Bank',       n(curr.saving_bank),      n(prev.saving_bank),      'Fixed Deposit',   n(curr.fixed_deposit),     n(prev.fixed_deposit)   ],
+    ['Current Accounts',  cCA,                       pCA,                       'GOLD SPECIAL FDR',n(curr.gold_special_fdr),  n(prev.gold_special_fdr)],
+    ['CASA',              cCASA,                     pCASA,                     'MIS',             n(curr.mis),               n(prev.mis)             ],
+    ['Recurring Deposits',n(curr.recurring_deposit), n(prev.recurring_deposit), 'SPECIAL FD',      n(curr.special_fdr),       n(prev.special_fdr)     ],
+    ['Term Deposits',     cTD,                       pTD,                       'TOTAL',           fv('SUM(J3:J6)',cTD),      fv('SUM(K3:K6)',pTD)    ],
+    ['TOTAL DEPOSITS',    fv('SUM(B5:B7)',cTotD),   fv('SUM(C5:C7)',pTotD),   'IN LAKHS',        fv('J7/100000',cTD/L),     fv('K7/100000',pTD/L)   ],
+  ];
+  deps.forEach(([lbl,bv,cv,rl,jv,kv],i)=>{
+    const row=3+i;
+    const ca=typeof bv==='object'?bv.result:bv, pa=typeof cv==='object'?cv.result:cv;
+    const cl=ca/L, pl=pa/L;
+    ws.addRow([lbl,bv,cv,
+      fv(`ROUND(B${row}/100000,2)`,rd2(cl)),
+      fv(`ROUND(C${row}/100000,2)`,rd2(pl)),
+      fv(`ROUND(D${row}-E${row},2)`,rd2(cl-pl)),
+      fv(`IFERROR(F${row}/E${row},0)`,pct(cl,pl)),
+      '',rl,jv,kv]);
+    const r=ws.getRow(row); r.height=14.25;
+    sd(r.getCell(1));
+    [2,3,4,5,6].forEach(c=>sd(r.getCell(c),ACCT));
+    sd(r.getCell(7),PCT); sd(r.getCell(9));
+    [10,11].forEach(c=>sd(r.getCell(c),ACCT));
+  });
+
+  // Row 9: DIFF
+  ws.addRow(['','','','','','','','','DIFF',fv('J8-K8',rd2(cTD/L-pTD/L))]);
+  const r9=ws.getRow(9); r9.height=14.25;
+  sd(r9.getCell(9)); sd(r9.getCell(10),ACCT);
+
+  // Row 10: blank
+  ws.addRow([]); ws.getRow(10).height=14.25;
+
+  // Row 11: Advances headers
+  ws.addRow(['PARTICULAR',cD,pD,cD,pD,'DIFF','PERCENTAGE']);
+  const r11=ws.getRow(11); r11.height=14.25;
+  [1,2,3,4,5,6,7].forEach(c=>sh(r11.getCell(c)));
+
+  // Rows 12-22: Advances
+  const advs=[
+    ['LOAN AFAINST FD', n(curr.loan_against_fd), n(prev.loan_against_fd)],
+    ['REGULAR LOAN ',   n(curr.regular_loan),     n(prev.regular_loan)   ],
+    ['medium term loan',n(curr.medium_term_loan), n(prev.medium_term_loan)],
+    ['short term loan', n(curr.short_term_loan),  n(prev.short_term_loan)],
+    ['car loan ',       n(curr.car_loan),          n(prev.car_loan)       ],
+    ['computer loan ',  n(curr.computer_loan),     n(prev.computer_loan)  ],
+    ['education loan',  n(curr.education_loan),    n(prev.education_loan) ],
+    ['festival',        n(curr.festival_loan),     n(prev.festival_loan)  ],
+    ['emergent',        n(curr.emergent_loan),      n(prev.emergent_loan)  ],
+    ['scooter',         n(curr.scooter_loan),       n(prev.scooter_loan)   ],
+    ['LOAN AGAINST RD', n(curr.loan_against_rd),   n(prev.loan_against_rd)],
+  ];
+  advs.forEach(([lbl,cv,pv],i)=>{
+    const row=12+i, cl=cv/L, pl=pv/L;
+    ws.addRow([lbl,cv,pv,
+      fv(`ROUND(B${row}/100000,2)`,rd2(cl)),
+      fv(`ROUND(C${row}/100000,2)`,rd2(pl)),
+      fv(`ROUND(D${row}-E${row},2)`,rd2(cl-pl)),
+      fv(`IFERROR(F${row}/E${row},0)`,pct(cl,pv))]);
+    const r=ws.getRow(row); r.height=14.25;
+    sd(r.getCell(1));
+    [2,3,4,5,6].forEach(c=>sd(r.getCell(c),ACCT));
+    sd(r.getCell(7),PCT);
+  });
+
+  // Row 23: Total Advances
+  ws.addRow(['TOTAL ADVANCES',
+    fv('SUM(B12:B22)',cTotA), fv('SUM(C12:C22)',pTotA),
+    fv('ROUND(B23/100000,2)',rd2(cTotA/L)),
+    fv('ROUND(C23/100000,2)',rd2(pTotA/L)),
+    fv('ROUND(D23-E23,2)',rd2(cTotA/L-pTotA/L)),
+    fv('IFERROR(F23/E23,0)',pct(cTotA/L,pTotA/L))]);
+  const r23=ws.getRow(23); r23.height=14.25;
+  sd(r23.getCell(1));
+  [2,3,4,5,6].forEach(c=>sd(r23.getCell(c),ACCT));
+  sd(r23.getCell(7),PCT);
+}
+
+// ── MAIN RUN ─────────────────────────────────────────────────────────
+async function run() {
+  const btn = document.getElementById('gen-btn');
+  btn.disabled = true;
+  document.getElementById('status-box').className = 'status-box';
+
+  const complete = BRANCHES.filter(b => files[b].curr && files[b].prev);
+  const partial  = BRANCHES.filter(b => (files[b].curr || files[b].prev) && !(files[b].curr && files[b].prev));
+
+  initProgress();
+  BRANCHES.filter(b => !files[b].curr && !files[b].prev).forEach(b => piSkip(b));
+
+  const wb = new ExcelJS.Workbook();
+  let done = 0, errors = 0;
+  const total = complete.length + partial.length;
+
+  document.getElementById('prog-title').textContent = 'Processing branches…';
+
+  for (const branch of BRANCHES) {
+    const hc = !!files[branch].curr, hp = !!files[branch].prev;
+    if (!hc && !hp) continue;
+
+    if (!hc || !hp) {
+      piErr(branch, `missing ${!hc ? 'current' : 'previous'} month PDF`);
+      errors++; done++; setBar(done, total); continue;
+    }
+
+    try {
+      piRunning(branch, 'reading current month PDF…');
+      const curr = await extractFromPDF(files[branch].curr);
+
+      piRunning(branch, 'reading previous month PDF…');
+      const prev = await extractFromPDF(files[branch].prev);
+
+      piRunning(branch, 'writing sheet…');
+      buildSheet(wb, branch, curr, prev);
+
+      piDone(branch);
+      done++; setBar(done, total);
+    } catch(e) {
+      piErr(branch, e.message.slice(0,55));
+      errors++; done++; setBar(done, total);
+    }
+  }
+
+  if (wb.worksheets.length > 0) {
+    try {
+      // Derive filename from first sheet title
+      const title = wb.worksheets[0].getCell('A1').value || '';
+      const parts = title.toString().split(' ');
+      const mon   = parts[1] || 'Report';
+      const yr    = parts.slice(-1)[0] || '';
+      const buf   = await wb.xlsx.writeBuffer();
+      const blob  = new Blob([buf], { type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+      const url   = URL.createObjectURL(blob);
+      const a     = Object.assign(document.createElement('a'), { href:url, download:`UPPCB_Audit_${mon}_${yr}.xlsx` });
+      document.body.appendChild(a); a.click(); document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+
+      document.getElementById('prog-title').textContent = 'Complete!';
+      const sheets = wb.worksheets.length;
+      showStatus(
+        errors > 0
+          ? `Workbook downloaded — ${sheets} sheet(s) generated. ${errors} branch(es) had issues (see above).`
+          : `Workbook downloaded successfully — ${sheets} sheet(s), one per branch.`,
+        errors > 0 ? 'err' : 'ok'
+      );
+    } catch(e) {
+      showStatus('Failed to write workbook: ' + e.message, 'err');
+    }
+  } else {
+    showStatus('No sheets were generated. Please check your PDF files.', 'err');
+  }
+
+  btn.disabled = false;
+}
+
+renderGrid();
+updateCounts();
+</script>
+</body>
+</html>
